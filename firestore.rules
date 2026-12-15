@@ -28,9 +28,10 @@ service cloud.firestore {
     //   - testMode: bool (required) - 是否開啟測試模式
     //   - deviceMode: string (required, 'mobile' | 'tablet') - 裝置模式
     //   - staffPin: string (required, 4..8 digits) - 櫃檯人員核銷暗碼
+    //   - adminPassword: string (optional, 4..20 chars) - 分院專屬後台登入密碼
     //   - lastPrizeId: string (required, '' | 'p1' | 'p2' | 'p3' | 'p4') - 上一位抽中獎項
     //   - totalDraws: int (required, 0..1000000) - 累積抽獎次數
-    //   - prizes: map (required, keys: p1, p2, p3, p4) - 四大獎項設定與庫存
+    //   - prizes: map (required, keys: p1, p2, p3, p4) - 四大獎項設定與庫存（含選填 enabled: bool，未設定時預設啟用）
     //   - consolation: map (required, keys: id, badge, name, giftName, desc) - 暖心祝福禮
     //   - createdAt: timestamp (required, immutable) - 建立時間
     //   - updatedAt: timestamp (required) - 最後更新時間
@@ -140,7 +141,7 @@ service cloud.firestore {
              prize.keys().hasOnly([
                'id', 'order', 'badge', 'name', 'giftName', 'desc',
                'total', 'remaining', 'weight', 'startDate', 'endDate',
-               'dailyLimit', 'allowFinalDayCatchup', 'dailyDrawn'
+               'dailyLimit', 'allowFinalDayCatchup', 'dailyDrawn', 'enabled'
              ]) &&
              prize.id == expectedId &&
              prize.order is int && prize.order >= 1 && prize.order <= 4 &&
@@ -155,7 +156,8 @@ service cloud.firestore {
              isValidOptionalDate(prize.endDate) &&
              prize.dailyLimit is int && prize.dailyLimit >= 0 && prize.dailyLimit <= 100000 &&
              prize.allowFinalDayCatchup is bool &&
-             prize.dailyDrawn is map && prize.dailyDrawn.size() <= 60;
+             prize.dailyDrawn is map && prize.dailyDrawn.size() <= 60 &&
+             (!('enabled' in prize) || prize.enabled is bool);
     }
 
     // 驗證暖心祝福禮（consolation）物件
@@ -184,7 +186,7 @@ service cloud.firestore {
                'clinicId', 'clinicName', 'eventTitle', 'eventSubtitle',
                'eventPeriodText', 'eventStartAt', 'eventEndAt',
                'isPaused', 'testMode', 'deviceMode',
-               'staffPin', 'lastPrizeId', 'totalDraws', 'prizes',
+               'staffPin', 'adminPassword', 'lastPrizeId', 'totalDraws', 'prizes',
                'consolation', 'createdAt', 'updatedAt'
              ]) &&
              data.clinicId == clinicId &&
@@ -198,6 +200,7 @@ service cloud.firestore {
              data.testMode is bool &&
              data.deviceMode in ['mobile', 'tablet'] &&
              data.staffPin is string && data.staffPin.matches('^\\d{4,8}$') &&
+             (!('adminPassword' in data) || isValidString(data.adminPassword, 4, 20)) &&
              data.lastPrizeId in ['', 'p1', 'p2', 'p3', 'p4'] &&
              data.totalDraws is int && data.totalDraws >= 0 && data.totalDraws <= 1000000 &&
              data.prizes is map &&
@@ -212,11 +215,12 @@ service cloud.firestore {
              data.updatedAt is timestamp;
     }
 
-    // 驗證單一獎項在玩家抽獎時：只允許 remaining 減 1（嚴禁負庫存）且 dailyDrawn 更新單一日期
+    // 驗證單一獎項在玩家抽獎時：須為啟用狀態、只允許 remaining 減 1（嚴禁負庫存）且 dailyDrawn 更新單一日期
     function isValidSinglePrizeDecrement(oldPrize, newPrize) {
       let prizeDiff = newPrize.diff(oldPrize);
       let dailyDiff = newPrize.dailyDrawn.diff(oldPrize.dailyDrawn);
-      return prizeDiff.affectedKeys().hasOnly(['remaining', 'dailyDrawn']) &&
+      return (!('enabled' in oldPrize) || oldPrize.enabled == true) &&
+             prizeDiff.affectedKeys().hasOnly(['remaining', 'dailyDrawn']) &&
              oldPrize.remaining is int &&
              newPrize.remaining is int &&
              newPrize.remaining == oldPrize.remaining - 1 &&
@@ -326,6 +330,7 @@ service cloud.firestore {
                (pid == 'consolation' && afterClinic.prizes == beforeClinic.prizes) ||
                (
                  pid in ['p1', 'p2', 'p3', 'p4'] &&
+                 (!('enabled' in beforeClinic.prizes[pid]) || beforeClinic.prizes[pid].enabled == true) &&
                  afterClinic.prizes[pid].remaining == beforeClinic.prizes[pid].remaining - 1
                )
              );
